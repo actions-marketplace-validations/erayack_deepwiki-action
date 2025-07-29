@@ -1,0 +1,156 @@
+name: 'DeepWiki Documentation Crawler'
+description: 'Automatically crawls and indexes repository documentation on DeepWiki'
+author: 'DeepWiki Team'
+
+branding:
+  icon: 'book-open'
+  color: 'blue'
+
+inputs:
+  repository:
+    description: 'Repository identifier (owner/repo, GitHub URL, or DeepWiki URL)'
+    required: false
+    default: ${{ github.repository }}
+  max_concurrency:
+    description: 'Maximum concurrent crawl workers'
+    required: false
+    default: '3'
+  request_timeout:
+    description: 'Request timeout in milliseconds'
+    required: false
+    default: '30000'
+  retry_attempts:
+    description: 'Number of retry attempts for failed requests'
+    required: false
+    default: '3'
+
+outputs:
+  repo_exists:
+    description: 'Whether the repository already exists on DeepWiki'
+    value: ${{ steps.check-repo.outputs.repo_exists }}
+  org_repo:
+    description: 'Extracted org/repo identifier'
+    value: ${{ steps.check-repo.outputs.org_repo }}
+  deepwiki_url:
+    description: 'The DeepWiki URL for the repository'
+    value: ${{ steps.set-deployment-url.outputs.deepwiki_url }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        npm install node-fetch@2.7.0 cheerio @types/node
+
+    - name: Determine repository identifier
+      id: repo-info
+      shell: bash
+      run: |
+        set -e
+
+        # Input validation function
+        validate_repo_id() {
+          local repo_id="$1"
+          # Allow only alphanumeric, hyphens, underscores, dots, and forward slashes
+          if [[ ! "$repo_id" =~ ^[a-zA-Z0-9._/-]+$ ]] || [[ "$repo_id" =~ [\;\&\|\`\$\(\)\{\}\[\]\<\>] ]]; then
+            echo "Error: Invalid repository identifier format" >&2
+            exit 1
+          fi
+          # Validate format (owner/repo or URL)
+          if [[ "$repo_id" =~ ^https://github\.com/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+/?$ ]] ||
+             [[ "$repo_id" =~ ^https://deepwiki\.com/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+/?$ ]] ||
+             [[ "$repo_id" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]]; then
+            return 0
+          else
+            echo "Error: Repository identifier must be in format 'owner/repo' or valid GitHub/DeepWiki URL" >&2
+            exit 1
+          fi
+        }
+
+        REPO_ID="${{ inputs.repository }}"
+        validate_repo_id "$REPO_ID"
+        echo "repo_id=$REPO_ID" >> $GITHUB_OUTPUT
+        echo "Repository identifier validated successfully"
+
+    - name: Set deployment URL
+      id: set-deployment-url
+      shell: bash
+      run: |
+        set -e
+
+        REPO_ID="${{ steps.repo-info.outputs.repo_id }}"
+
+        # Extract org/repo from different formats with validation
+        if [[ "$REPO_ID" == https://github.com/* ]]; then
+          ORG_REPO=$(echo "$REPO_ID" | sed 's|https://github.com/||' | sed 's|\.git$||' | sed 's|/$||')
+        elif [[ "$REPO_ID" == https://deepwiki.com/* ]]; then
+          ORG_REPO=$(echo "$REPO_ID" | sed 's|https://deepwiki.com/||' | sed 's|/$||')
+        else
+          ORG_REPO="$REPO_ID"
+        fi
+
+        # Validate extracted org/repo format
+        if [[ ! "$ORG_REPO" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]]; then
+          echo "Error: Invalid org/repo format extracted: $ORG_REPO" >&2
+          exit 1
+        fi
+
+        DEEPWIKI_URL="https://deepwiki.com/$ORG_REPO"
+        echo "deepwiki_url=$DEEPWIKI_URL" >> $GITHUB_OUTPUT
+        echo "📍 DeepWiki URL will be: $DEEPWIKI_URL"
+
+    - name: Check if repository exists on DeepWiki
+      id: check-repo
+      shell: bash
+      env:
+        REQUEST_TIMEOUT: ${{ inputs.request_timeout }}
+        RETRY_ATTEMPTS: ${{ inputs.retry_attempts }}
+        USER_AGENT: 'DeepWiki-Crawler/1.0'
+      run: |
+        set -e
+        node ${{ github.action_path }}/scripts/check-deepwiki.js "${{ steps.repo-info.outputs.repo_id }}"
+
+    - name: Run DeepWiki crawler
+      shell: bash
+      env:
+        MAX_CONCURRENCY: ${{ inputs.max_concurrency }}
+        REQUEST_TIMEOUT: ${{ inputs.request_timeout }}
+        RETRY_ATTEMPTS: ${{ inputs.retry_attempts }}
+        USER_AGENT: 'DeepWiki-Crawler/1.0'
+      run: |
+        set -e
+        node ${{ github.action_path }}/scripts/crawl-deepwiki.js "${{ steps.repo-info.outputs.repo_id }}"
+
+    - name: Show results summary
+      shell: bash
+      run: |
+        set -e
+
+        echo "🎯 DeepWiki Crawl Results for ${{ steps.check-repo.outputs.org_repo }}"
+        echo "🔗 DeepWiki URL: https://deepwiki.com/${{ steps.check-repo.outputs.org_repo }}"
+        echo ""
+        echo "📧 Visit DeepWiki for email notification: https://deepwiki.com/${{ steps.check-repo.outputs.org_repo }}"
+        echo ""
+
+        if [ "${{ steps.check-repo.outputs.repo_exists }}" == "true" ]; then
+          echo "✅ Repository was already indexed on DeepWiki!"
+          echo "📚 Documentation should be available immediately"
+        else
+          echo "🔄 Repository indexing initiated on DeepWiki"
+          if [ -f "deepwiki-content.md" ] && [ -s "deepwiki-content.md" ]; then
+            echo "✅ Some content was crawled successfully"
+            echo "📄 Generated local documentation files"
+            echo "📊 Content size: $(wc -c < deepwiki-content.md) bytes"
+          else
+            echo "⏳ No content extracted immediately (this is normal!)"
+            echo "🕐 DeepWiki indexing happens asynchronously and takes time"
+          fi
+          echo "💡 Check the DeepWiki URL above periodically - documentation will appear once indexing completes"
+        fi

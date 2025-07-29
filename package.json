@@ -1,0 +1,36 @@
+{
+  "name": "deepwiki-action",
+  "version": "1.0.0",
+  "description": "A GitHub Action that automatically crawls and indexes repository documentation on DeepWiki",
+  "main": "scripts/crawl-deepwiki.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "crawl": "node scripts/crawl-deepwiki.js",
+    "check": "node scripts/check-deepwiki.js"
+  },
+  "keywords": [
+    "github-action",
+    "deepwiki",
+    "documentation",
+    "crawler",
+    "indexing"
+  ],
+  "author": "DeepWiki Team",
+  "license": "MIT",
+  "dependencies": {
+    "node-fetch": "^2.7.0",
+    "cheerio": "^1.0.0-rc.12",
+    "@types/node": "^20.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/deepwiki-action.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-username/deepwiki-action/issues"
+  },
+  "homepage": "https://github.com/your-username/deepwiki-action#readme"
+}
